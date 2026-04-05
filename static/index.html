@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contact Email Scraper</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f0f2f5;
+      color: #1a1a2e;
+      min-height: 100vh;
+      padding: 32px 16px 64px;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .header { text-align: center; margin-bottom: 32px; }
+    .header h1 { font-size: 1.75rem; font-weight: 700; color: #1a1a2e; }
+    .header p  { margin-top: 6px; color: #555; font-size: 0.95rem; }
+
+    /* Cards */
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+      padding: 28px 32px;
+      margin-bottom: 20px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    }
+    .card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 14px; color: #333; }
+
+    /* Instructions table */
+    .instructions { font-size: 0.88rem; color: #555; line-height: 1.6; }
+    .instructions table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    .instructions th { text-align: left; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 0.82rem; color: #444; }
+    .instructions td { padding: 6px 10px; border: 1px solid #e2e8f0; font-size: 0.82rem; }
+    .instructions code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 0.82rem; }
+    .tag { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 1px 7px; border-radius: 99px; }
+    .tag.required { background: #fef2f2; color: #dc2626; }
+    .tag.optional { background: #f0fdf4; color: #16a34a; }
+
+    /* Upload zone */
+    .upload-zone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 8px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      background: #fafbfc;
+      position: relative;
+    }
+    .upload-zone:hover, .upload-zone.drag-over {
+      border-color: #2563eb;
+      background: #eff6ff;
+    }
+    .upload-zone input[type="file"] {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+    }
+    .upload-zone .icon { font-size: 2rem; margin-bottom: 8px; }
+    .upload-zone p { font-size: 0.9rem; color: #555; }
+    .upload-zone p strong { color: #2563eb; }
+    .upload-zone .filename {
+      margin-top: 10px; font-size: 0.85rem; font-weight: 600;
+      color: #16a34a; display: none;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 22px; border-radius: 8px; border: none;
+      font-size: 0.95rem; font-weight: 600; cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-success { background: #16a34a; color: #fff; }
+    .btn-success:hover:not(:disabled) { background: #15803d; }
+    .btn-block { width: 100%; justify-content: center; margin-top: 16px; }
+
+    /* Progress */
+    .progress-bar-wrap {
+      background: #e2e8f0; border-radius: 99px; height: 10px; margin: 12px 0;
+    }
+    .progress-bar {
+      background: #2563eb; border-radius: 99px; height: 10px;
+      width: 0%; transition: width 0.4s ease;
+    }
+    .progress-label {
+      display: flex; justify-content: space-between;
+      font-size: 0.82rem; color: #666; margin-bottom: 4px;
+    }
+    .status-text { font-size: 0.88rem; color: #555; margin-top: 8px; min-height: 20px; }
+    .status-text.running { color: #2563eb; }
+
+    /* Summary badges */
+    .summary { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+    .badge {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 14px; border-radius: 99px; font-size: 0.82rem; font-weight: 600;
+    }
+    .badge.green  { background: #f0fdf4; color: #16a34a; }
+    .badge.yellow { background: #fffbeb; color: #d97706; }
+    .badge.red    { background: #fef2f2; color: #dc2626; }
+
+    /* Alert */
+    .alert {
+      padding: 12px 16px; border-radius: 8px; font-size: 0.875rem;
+      margin-top: 14px; display: none;
+    }
+    .alert.error { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; display: block; }
+    .alert.success { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; display: block; }
+
+    /* Hidden */
+    .hidden { display: none !important; }
+
+    /* Divider */
+    hr { border: none; border-top: 1px solid #e2e8f0; margin: 18px 0; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <div class="header">
+    <h1>Contact Email Scraper</h1>
+    <p>Upload your leads CSV and extract contact emails from company websites.</p>
+  </div>
+
+  <!-- Instructions -->
+  <div class="card">
+    <h2>How to use</h2>
+    <div class="instructions">
+      <p>Upload a CSV file with your company leads. The tool will visit each website, find contact pages, and extract email addresses.</p>
+
+      <table style="margin-top:12px;">
+        <thead>
+          <tr>
+            <th>Column</th>
+            <th>Required?</th>
+            <th>Example</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>company_name</code></td>
+            <td><span class="tag required">Required</span></td>
+            <td>Acme Corporation</td>
+          </tr>
+          <tr>
+            <td><code>website</code></td>
+            <td><span class="tag required">Required</span></td>
+            <td>acme.com <em>or</em> https://acme.com</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p style="margin-top:12px;">
+        The output CSV will include: <strong>company_name, website, email, source_page, status, notes</strong>.
+      </p>
+      <p style="margin-top:6px; font-size:0.82rem; color:#888;">
+        Tip: Export your HubSpot contacts list as CSV and rename columns to match. Extra columns are ignored.
+      </p>
+    </div>
+  </div>
+
+  <!-- Upload -->
+  <div class="card">
+    <h2>Upload CSV</h2>
+
+    <div class="upload-zone" id="uploadZone">
+      <input type="file" id="fileInput" accept=".csv" />
+      <div class="icon">📄</div>
+      <p><strong>Click to choose a file</strong> or drag and drop here</p>
+      <p style="font-size:0.78rem;color:#aaa;margin-top:4px;">CSV files only · Max 5 MB</p>
+      <div class="filename" id="filenameDisplay"></div>
+    </div>
+
+    <div class="alert" id="uploadError"></div>
+
+    <button class="btn btn-primary btn-block" id="runBtn" disabled>
+      <span>▶</span> Run Scraper
+    </button>
+  </div>
+
+  <!-- Progress (hidden until job starts) -->
+  <div class="card hidden" id="progressCard">
+    <h2>Progress</h2>
+
+    <div class="progress-label">
+      <span id="progressText">Starting...</span>
+      <span id="progressPct">0%</span>
+    </div>
+    <div class="progress-bar-wrap">
+      <div class="progress-bar" id="progressBar"></div>
+    </div>
+
+    <div class="status-text running" id="currentCompany"></div>
+
+    <div class="summary" id="summaryBadges"></div>
+
+    <hr />
+
+    <div class="hidden" id="downloadSection">
+      <p style="font-size:0.9rem;color:#333;margin-bottom:12px;">
+        Scraping complete. Your results are ready to download.
+      </p>
+      <button class="btn btn-success" id="downloadBtn">
+        <span>⬇</span> Download Results CSV
+      </button>
+    </div>
+
+    <div class="alert hidden" id="jobError"></div>
+  </div>
+
+</div>
+
+<script>
+  const fileInput = document.getElementById('fileInput');
+  const uploadZone = document.getElementById('uploadZone');
+  const filenameDisplay = document.getElementById('filenameDisplay');
+  const runBtn = document.getElementById('runBtn');
+  const uploadError = document.getElementById('uploadError');
+  const progressCard = document.getElementById('progressCard');
+  const progressBar = document.getElementById('progressBar');
+  const progressText = document.getElementById('progressText');
+  const progressPct = document.getElementById('progressPct');
+  const currentCompany = document.getElementById('currentCompany');
+  const summaryBadges = document.getElementById('summaryBadges');
+  const downloadSection = document.getElementById('downloadSection');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const jobError = document.getElementById('jobError');
+
+  let selectedFile = null;
+  let currentJobId = null;
+  let pollInterval = null;
+
+  // --- File selection ---
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files[0];
+    if (file) {
+      selectedFile = file;
+      filenameDisplay.textContent = '✓ ' + file.name;
+      filenameDisplay.style.display = 'block';
+      runBtn.disabled = false;
+      hideError(uploadError);
+    }
+  });
+
+  // Drag and drop
+  uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('drag-over'); });
+  uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
+  uploadZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    uploadZone.classList.remove('drag-over');
+    const file = e.dataTransfer.files[0];
+    if (file && file.name.endsWith('.csv')) {
+      selectedFile = file;
+      filenameDisplay.textContent = '✓ ' + file.name;
+      filenameDisplay.style.display = 'block';
+      runBtn.disabled = false;
+      hideError(uploadError);
+    } else {
+      showError(uploadError, 'Please drop a .csv file.');
+    }
+  });
+
+  // --- Run button ---
+  runBtn.addEventListener('click', async () => {
+    if (!selectedFile) return;
+
+    hideError(uploadError);
+    runBtn.disabled = true;
+    runBtn.textContent = 'Uploading...';
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+      const res = await fetch('/api/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+
+      if (!res.ok) {
+        showError(uploadError, data.detail || 'Upload failed. Please check your file and try again.');
+        runBtn.disabled = false;
+        runBtn.innerHTML = '<span>▶</span> Run Scraper';
+        return;
+      }
+
+      currentJobId = data.job_id;
+      startPolling(data.total);
+
+    } catch (err) {
+      showError(uploadError, 'Could not connect to the server. Make sure it is running.');
+      runBtn.disabled = false;
+      runBtn.innerHTML = '<span>▶</span> Run Scraper';
+    }
+  });
+
+  // --- Polling ---
+  function startPolling(total) {
+    progressCard.classList.remove('hidden');
+    progressCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    runBtn.innerHTML = '<span>⏳</span> Scraping...';
+    runBtn.disabled = true;
+
+    pollInterval = setInterval(() => pollStatus(total), 2500);
+    pollStatus(total); // immediate first poll
+  }
+
+  async function pollStatus(total) {
+    if (!currentJobId) return;
+
+    try {
+      const res = await fetch(`/api/status/${currentJobId}`);
+      const data = await res.json();
+
+      if (!res.ok) {
+        clearInterval(pollInterval);
+        showError(jobError, data.detail || 'Error checking job status.');
+        jobError.classList.remove('hidden');
+        return;
+      }
+
+      const pct = data.progress_pct;
+      progressBar.style.width = pct + '%';
+      progressPct.textContent = pct + '%';
+      progressText.textContent = `${data.completed} of ${data.total} companies processed`;
+
+      if (data.current_company) {
+        currentCompany.textContent = `Currently scraping: ${data.current_company}`;
+      }
+
+      renderSummary(data.summary);
+
+      if (data.status === 'done') {
+        clearInterval(pollInterval);
+        onJobDone();
+      }
+
+    } catch (err) {
+      // Network hiccup — keep polling
+      console.warn('Poll error (will retry):', err);
+    }
+  }
+
+  function renderSummary(summary) {
+    summaryBadges.innerHTML = `
+      <span class="badge green">✓ ${summary.emails_found} email(s) found</span>
+      <span class="badge yellow">◌ ${summary.no_email} no email found</span>
+      <span class="badge red">✕ ${summary.failed} failed</span>
+    `;
+  }
+
+  function onJobDone() {
+    progressBar.style.width = '100%';
+    progressPct.textContent = '100%';
+    progressText.textContent = 'Complete!';
+    currentCompany.textContent = '';
+    downloadSection.classList.remove('hidden');
+    runBtn.innerHTML = '<span>▶</span> Run Scraper';
+    runBtn.disabled = false;
+  }
+
+  // --- Download ---
+  downloadBtn.addEventListener('click', () => {
+    if (currentJobId) {
+      window.location.href = `/api/download/${currentJobId}`;
+    }
+  });
+
+  // --- Helpers ---
+  function showError(el, msg) {
+    el.textContent = msg;
+    el.className = 'alert error';
+  }
+  function hideError(el) {
+    el.className = 'alert';
+    el.textContent = '';
+  }
+</script>
+</body>
+</html>
