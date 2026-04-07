@@ -40,7 +40,16 @@ app.add_middleware(
 # Suitable for a single-instance internal tool. Not persisted across restarts.
 jobs: Dict[str, dict] = {}
 
-OUTPUT_FIELDS = ["company_name", "website", "email", "source_page", "status", "notes"]
+OUTPUT_FIELDS = [
+    "company_name",
+    "website",
+    "email",
+    "phone",
+    "source_page",
+    "status",
+    "is_franchise_direct",
+    "notes",
+]
 
 # Column name aliases: keys are what users might upload, values are canonical names
 COLUMN_ALIASES = {
@@ -83,8 +92,10 @@ def _run_job(job_id: str, companies: list[dict]) -> None:
                 "company_name": company_name,
                 "website": website,
                 "email": "",
+                "phone": "",
                 "source_page": website,
                 "status": "error",
+                "is_franchise_direct": False,
                 "notes": str(exc)[:200],
             })
 
