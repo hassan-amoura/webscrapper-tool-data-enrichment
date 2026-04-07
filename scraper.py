@@ -3,17 +3,24 @@ scraper.py — Core scraping and email extraction logic.
 
 Visits a company website, discovers likely contact pages,
 extracts and deduplicates email addresses and phone numbers.
+
+Low-level extractors are reused by gather_site_contact_data() (structured enrichment)
+and scrape_company() (legacy multi-row API for the web UI).
 """
 
+from __future__ import annotations
+
+import logging
 import re
 import time
-import logging
 import urllib3
-from typing import Dict, List, Optional, Set
-from urllib.parse import urljoin, urlparse
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import DefaultDict, Dict, List, Optional, Set, Tuple
 
 import requests
 from bs4 import BeautifulSoup
+from urllib.parse import urljoin, urlparse
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -33,7 +40,6 @@ PHONE_REGEX = re.compile(
     r")"
 )
 
-# Href path segments or link text that suggest a contact page
 CONTACT_KEYWORDS = [
     "contact", "contact-us", "contactus", "get-in-touch", "getintouch",
     "reach-us", "reachus", "reach-out", "reachout",
@@ -44,7 +50,6 @@ CONTACT_KEYWORDS = [
     "locations", "location", "find-us", "findus",
 ]
 
-# Domains commonly appearing as false-positive emails in page source
 JUNK_EMAIL_DOMAINS = {
     "example.com", "yourdomain.com", "domain.com", "email.com",
     "sentry.io", "sentry-next.wixpress.com", "wixpress.com", "schema.org", "w3.org",
@@ -59,7 +64,6 @@ JUNK_EMAIL_PREFIXES = {
     "mailer-daemon", "postmaster", "webmaster",
 }
 
-# info@ on these corporate franchise domains is treated as junk (not local owner)
 FRANCHISE_CORPORATE_EMAIL_DOMAINS = {
     "tapsnap.net",
     "alphalitletters.com",
@@ -68,7 +72,6 @@ FRANCHISE_CORPORATE_EMAIL_DOMAINS = {
     "events365rentals.com",
 }
 
-# If the email's domain TLD (last label) is a common English word, likely noise
 JUNK_EMAIL_TLD_WORDS = {
     "we", "our", "how", "do", "go", "as", "it", "to", "if", "my",
     "the", "see", "you", "now", "no",
@@ -82,12 +85,31 @@ HEADERS = {
     )
 }
 
-REQUEST_TIMEOUT = (8, 15)  # (connect timeout, read timeout) in seconds
-MAX_CONTACT_PAGES = 4       # Max additional pages to crawl per domain
+REQUEST_TIMEOUT = (8, 15)
+MAX_CONTACT_PAGES = 4
+MAX_FETCH_RETRIES = 3
+RETRY_BACKOFF_SEC = 1.5
+CONTACT_PAGE_DELAY_SEC = 0.5
+
+
+@dataclass
+class SiteGatherResult:
+    """Raw extractions from homepage + contact pages (one structured bundle per site)."""
+
+    company_name: str
+    website: str
+    base_url: str
+    status: str  # ok | failed
+    fetch_error: str
+    email_placements: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
+    phone_placements: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
+    phone_is_toll_free: Dict[str, bool] = field(default_factory=dict)
+    all_emails: List[str] = field(default_factory=list)
+    all_phones: List[str] = field(default_factory=list)
+    pages_checked: int = 0
 
 
 def normalize_url(url: str) -> str:
-    """Ensure URL has a scheme; default to https."""
     url = url.strip().rstrip("/")
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
@@ -102,7 +124,6 @@ def _site_hostname(website: str) -> str:
 
 
 def _email_domain_matches_site(email_domain: str, website: str) -> bool:
-    """True when the email appears to be on the same brand/site domain."""
     host = _site_hostname(website)
     email_domain = email_domain.lower()
     if email_domain == host:
@@ -111,10 +132,6 @@ def _email_domain_matches_site(email_domain: str, website: str) -> bool:
 
 
 def is_franchise_direct_row(email: str, phone: str, website: str) -> bool:
-    """
-    True for likely independent / local operators (ICP): non-toll-free phone
-    present, or email not on the site's brand domain.
-    """
     if phone and phone.strip():
         return True
     if not email:
@@ -147,12 +164,17 @@ def _add_phone_from_raw(raw: str, out: Set[str]) -> None:
     out.add(format_us_phone(d))
 
 
+def _add_phone_from_raw_keep_toll(raw: str, out: Dict[str, bool]) -> None:
+    """Map formatted phone -> is_toll_free (first seen wins)."""
+    d = normalize_phone_digits(raw)
+    if not d:
+        return
+    fmt = format_us_phone(d)
+    if fmt not in out:
+        out[fmt] = is_toll_free_digits(d)
+
+
 def fetch_page(url: str) -> tuple:
-    """
-    Fetch a page and return (html, error_message).
-    Tries HTTPS first; if SSL fails, retries without verification.
-    Returns (None, error_message) on failure.
-    """
     try:
         resp = requests.get(
             url, headers=HEADERS, timeout=REQUEST_TIMEOUT,
@@ -172,43 +194,46 @@ def fetch_page(url: str) -> tuple:
         return None, f"Unexpected error: {str(e)[:120]}"
 
 
-def is_junk_email(email: str) -> bool:
-    """Return True if the email looks like a false positive."""
-    email = email.lower()
+def fetch_page_with_retry(url: str) -> Tuple[Optional[str], str]:
+    """Fetch with exponential backoff; returns (html, error)."""
+    last_err = ""
+    for attempt in range(MAX_FETCH_RETRIES):
+        html, err = fetch_page(url)
+        if html:
+            return html, ""
+        last_err = err
+        if attempt < MAX_FETCH_RETRIES - 1:
+            delay = RETRY_BACKOFF_SEC * (2**attempt)
+            logger.debug("Retry fetch %s in %.1fs (%s)", url, delay, err)
+            time.sleep(delay)
+    return None, last_err
 
+
+def is_junk_email(email: str) -> bool:
+    email = email.lower()
     if len(email) > 254:
         return True
     if email.count("@") != 1:
         return True
-
     prefix, domain = email.split("@", 1)
-
     if domain in JUNK_EMAIL_DOMAINS:
         return True
     if prefix in JUNK_EMAIL_PREFIXES:
         return True
     if prefix == "info" and domain in FRANCHISE_CORPORATE_EMAIL_DOMAINS:
         return True
-
     junk_extensions = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
     if any(prefix.endswith(ext) for ext in junk_extensions):
         return True
-
     if len(prefix) < 4:
         return True
-
     tld = domain.rsplit(".", 1)[-1].lower()
     if tld in JUNK_EMAIL_TLD_WORDS:
         return True
-
     return False
 
 
 def extract_emails(html: str) -> Set[str]:
-    """
-    Extract all valid-looking email addresses from HTML.
-    Checks mailto links, visible text, raw HTML, and common obfuscation patterns.
-    """
     emails: Set[str] = set()
     soup = BeautifulSoup(html, "lxml")
 
@@ -222,7 +247,6 @@ def extract_emails(html: str) -> Set[str]:
     text = soup.get_text(separator=" ")
     for match in EMAIL_REGEX.finditer(text):
         emails.add(match.group().lower())
-
     for match in EMAIL_REGEX.finditer(html):
         emails.add(match.group().lower())
 
@@ -239,27 +263,25 @@ def extract_emails(html: str) -> Set[str]:
     return {e for e in emails if not is_junk_email(e)}
 
 
-def extract_phones(html: str) -> Set[str]:
+def collect_phones_from_page(html: str) -> Dict[str, bool]:
     """
-    Extract US phone numbers from HTML using the same four-pass strategy as emails:
-    tel links, visible text, raw HTML, obfuscated digit patterns.
-    Excludes toll-free 800/888/877/866.
+    Same four-pass strategy as extract_phones, but keeps toll-free numbers too.
+    Returns formatted phone -> is_toll_free.
     """
-    phones: Set[str] = set()
+    found: Dict[str, bool] = {}
     soup = BeautifulSoup(html, "lxml")
 
     for tag in soup.find_all("a", href=True):
         href = tag["href"].strip()
         if href.lower().startswith("tel:"):
             raw = href[4:].split("?")[0].strip()
-            _add_phone_from_raw(raw, phones)
+            _add_phone_from_raw_keep_toll(raw, found)
 
     text = soup.get_text(separator=" ")
     for match in PHONE_REGEX.finditer(text):
-        _add_phone_from_raw(match.group(), phones)
-
+        _add_phone_from_raw_keep_toll(match.group(), found)
     for match in PHONE_REGEX.finditer(html):
-        _add_phone_from_raw(match.group(), phones)
+        _add_phone_from_raw_keep_toll(match.group(), found)
 
     obfuscated = re.findall(
         r"(\d{3})\s*[\[\(]?\s*(?:-|\.|dot)\s*[\]\)]?\s*"
@@ -267,16 +289,18 @@ def extract_phones(html: str) -> Set[str]:
         text, re.IGNORECASE,
     )
     for a, b, c in obfuscated:
-        _add_phone_from_raw(f"{a}{b}{c}", phones)
+        _add_phone_from_raw_keep_toll(f"{a}{b}{c}", found)
 
-    return phones
+    return found
+
+
+def extract_phones(html: str) -> Set[str]:
+    """Local (non toll-free) phones only — same logic as before."""
+    phones: Dict[str, bool] = collect_phones_from_page(html)
+    return {p for p, is_tf in phones.items() if not is_tf}
 
 
 def find_contact_page_links(html: str, base_url: str) -> List[str]:
-    """
-    Parse the homepage and return up to MAX_CONTACT_PAGES URLs that
-    look like contact/about pages, ranked by keyword match quality.
-    """
     soup = BeautifulSoup(html, "lxml")
     base_domain = urlparse(base_url).netloc
     seen_paths: set = set()
@@ -284,26 +308,19 @@ def find_contact_page_links(html: str, base_url: str) -> List[str]:
 
     for tag in soup.find_all("a", href=True):
         href = tag["href"].strip()
-
         if href.startswith(("#", "javascript:", "mailto:", "tel:")):
             continue
-
         full_url = urljoin(base_url, href)
         parsed = urlparse(full_url)
-
         if parsed.netloc and parsed.netloc != base_domain:
             continue
-
         skip_exts = (".pdf", ".jpg", ".png", ".gif", ".zip", ".mp4", ".svg", ".xml")
         if any(parsed.path.lower().endswith(ext) for ext in skip_exts):
             continue
-
         path_lower = parsed.path.lower()
         text_lower = tag.get_text().strip().lower()
-
         if path_lower in seen_paths:
             continue
-
         score = sum(1 for kw in CONTACT_KEYWORDS if kw in path_lower or kw in text_lower)
         if score > 0:
             seen_paths.add(path_lower)
@@ -313,52 +330,101 @@ def find_contact_page_links(html: str, base_url: str) -> List[str]:
     return [url for _, url in candidates[:MAX_CONTACT_PAGES]]
 
 
-def scrape_company(company_name: str, website: str) -> List[dict]:
+def _merge_email_placements(
+    acc: DefaultDict[str, List[Tuple[str, str]]],
+    html: str,
+    page_url: str,
+    role: str,
+) -> None:
+    for email in extract_emails(html):
+        acc[email].append((page_url, role))
+
+
+def _merge_phone_placements(
+    acc: DefaultDict[str, List[Tuple[str, str]]],
+    toll_map: Dict[str, bool],
+    html: str,
+    page_url: str,
+    role: str,
+) -> None:
+    for fmt, is_tf in collect_phones_from_page(html).items():
+        acc[fmt].append((page_url, role))
+        if fmt not in toll_map:
+            toll_map[fmt] = is_tf
+
+
+def gather_site_contact_data(company_name: str, website: str) -> SiteGatherResult:
     """
-    Scrape a single company's website for contact emails and phones.
-
-    Returns a list of result rows. Each row includes company_name, website,
-    email, phone, source_page, status, is_franchise_direct, notes.
-
-    If no emails but phones exist, returns one row with status 'found' and
-    phone set. If neither, status 'no_email_found'. On fetch failure, 'failed'.
+    Homepage + ranked contact pages; records every placement for scoring.
     """
     base_url = normalize_url(website)
-    found_emails: Dict[str, str] = {}
-    found_phones: Dict[str, str] = {}
+    email_placements: DefaultDict[str, List[Tuple[str, str]]] = defaultdict(list)
+    phone_placements: DefaultDict[str, List[Tuple[str, str]]] = defaultdict(list)
+    phone_toll: Dict[str, bool] = {}
     pages_checked = 0
 
-    homepage_html, error = fetch_page(base_url)
+    homepage_html, error = fetch_page_with_retry(base_url)
     if not homepage_html:
+        return SiteGatherResult(
+            company_name=company_name,
+            website=website,
+            base_url=base_url,
+            status="failed",
+            fetch_error=error or "Unknown fetch error",
+        )
+
+    pages_checked += 1
+    _merge_email_placements(email_placements, homepage_html, base_url, "homepage")
+    _merge_phone_placements(phone_placements, phone_toll, homepage_html, base_url, "homepage")
+
+    contact_urls = find_contact_page_links(homepage_html, base_url)
+    for url in contact_urls:
+        time.sleep(CONTACT_PAGE_DELAY_SEC)
+        page_html, err = fetch_page_with_retry(url)
+        if not page_html:
+            logger.debug("Failed contact page %s: %s", url, err)
+            continue
+        pages_checked += 1
+        _merge_email_placements(email_placements, page_html, url, "contact")
+        _merge_phone_placements(phone_placements, phone_toll, page_html, url, "contact")
+
+    all_emails = list(email_placements.keys())
+    all_phones = list(phone_placements.keys())
+
+    return SiteGatherResult(
+        company_name=company_name,
+        website=website,
+        base_url=base_url,
+        status="ok",
+        fetch_error="",
+        email_placements=dict(email_placements),
+        phone_placements=dict(phone_placements),
+        phone_is_toll_free=phone_toll,
+        all_emails=all_emails,
+        all_phones=all_phones,
+        pages_checked=pages_checked,
+    )
+
+
+def scrape_company(company_name: str, website: str) -> List[dict]:
+    """
+    Legacy API: multiple rows per company (one per email) for the FastAPI UI.
+    Uses the same gather pass as HubSpot enrichment.
+    """
+    g = gather_site_contact_data(company_name, website)
+    if g.status == "failed":
         return [
             _row(
-                company_name, website, "", "", base_url, "failed", False, error,
+                company_name, website, "", "", g.base_url, "failed", False, g.fetch_error,
             )
         ]
 
-    pages_checked += 1
-    for email in extract_emails(homepage_html):
-        if email not in found_emails:
-            found_emails[email] = base_url
-    for phone in extract_phones(homepage_html):
-        if phone not in found_phones:
-            found_phones[phone] = base_url
-
-    contact_urls = find_contact_page_links(homepage_html, base_url)
-
-    for url in contact_urls:
-        time.sleep(0.5)
-        page_html, err = fetch_page(url)
-        if not page_html:
-            logger.debug(f"Failed to fetch contact page {url}: {err}")
-            continue
-        pages_checked += 1
-        for email in extract_emails(page_html):
-            if email not in found_emails:
-                found_emails[email] = url
-        for phone in extract_phones(page_html):
-            if phone not in found_phones:
-                found_phones[phone] = url
+    found_emails = {e: pl[0][0] for e, pl in g.email_placements.items()}
+    found_phones = {
+        p: pl[0][0]
+        for p, pl in g.phone_placements.items()
+        if not g.phone_is_toll_free.get(p, False)
+    }
 
     primary_phone = next(iter(found_phones.keys()), "") if found_phones else ""
 
@@ -392,12 +458,10 @@ def scrape_company(company_name: str, website: str) -> List[dict]:
             )
         ]
 
-    notes = (
-        f"Checked {pages_checked} page(s), {len(contact_urls)} contact page(s) attempted"
-    )
+    notes = f"Checked {g.pages_checked} page(s)"
     return [
         _row(
-            company_name, website, "", "", base_url, "no_email_found", False, notes,
+            company_name, website, "", "", g.base_url, "no_email_found", False, notes,
         )
     ]
 

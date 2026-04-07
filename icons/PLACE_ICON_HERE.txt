@@ -1,0 +1,15 @@
+Desktop shortcut icon (optional but recommended)
+
+1. Save your icon file as:
+
+       Webscrapper.ico
+
+2. Put it in this folder (same folder as this file):
+
+       webscrapper-tool-data-enrichment\icons\Webscrapper.ico
+
+3. Double-click "Create Webscrapper desktop shortcut.vbs" in the project folder.
+
+The shortcut on your Desktop will be named "Webscrapper" and will use this .ico file.
+
+If Webscrapper.ico is missing, the shortcut still works but Windows may show a generic icon.

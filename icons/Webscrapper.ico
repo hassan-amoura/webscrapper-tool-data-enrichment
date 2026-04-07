@@ -1,0 +1,74 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <title>Web Scraper Logo</title>
+  <desc>A spider-themed web scraper logo with a stylized spider on a web</desc>
+
+  <defs>
+    <clipPath id="roundedClip">
+      <rect x="0" y="0" width="512" height="512" rx="100"/>
+    </clipPath>
+  </defs>
+
+  <!-- Icon background -->
+  <rect x="0" y="0" width="512" height="512" rx="100" fill="#1a1a2e"/>
+
+  <!-- Web strands — radial lines from center -->
+  <g clip-path="url(#roundedClip)" stroke="#4a4a8a" stroke-width="1.5" fill="none" opacity="0.8">
+    <line x1="256" y1="256" x2="256" y2="10"/>
+    <line x1="256" y1="256" x2="430" y2="82"/>
+    <line x1="256" y1="256" x2="502" y2="256"/>
+    <line x1="256" y1="256" x2="430" y2="430"/>
+    <line x1="256" y1="256" x2="256" y2="502"/>
+    <line x1="256" y1="256" x2="82" y2="430"/>
+    <line x1="256" y1="256" x2="10" y2="256"/>
+    <line x1="256" y1="256" x2="82" y2="82"/>
+  </g>
+
+  <!-- Web rings -->
+  <g clip-path="url(#roundedClip)" stroke="#5a5aaa" stroke-width="1.2" fill="none" opacity="0.6">
+    <!-- Ring 1 inner -->
+    <polygon points="256,196 296,208 312,248 296,288 256,300 216,288 200,248 216,208"/>
+    <!-- Ring 2 -->
+    <polygon points="256,130 318,152 352,214 344,278 304,322 242,332 184,304 152,242 168,178 228,144"/>
+    <!-- Ring 3 outer -->
+    <polygon points="256,55 348,88 408,168 412,258 374,336 302,378 226,380 156,344 108,264 108,178 158,106 238,68"/>
+  </g>
+
+  <!-- Spider abdomen -->
+  <ellipse cx="256" cy="290" rx="46" ry="58" fill="#7c3aed"/>
+  <!-- Spider thorax -->
+  <ellipse cx="256" cy="228" rx="32" ry="32" fill="#7c3aed"/>
+
+  <!-- Spider markings -->
+  <ellipse cx="256" cy="282" rx="17" ry="22" fill="#a78bfa" opacity="0.5"/>
+  <ellipse cx="256" cy="308" rx="11" ry="11" fill="#a78bfa" opacity="0.35"/>
+
+  <!-- Spider eyes -->
+  <circle cx="246" cy="221" r="6.5" fill="#f0f0ff"/>
+  <circle cx="266" cy="221" r="6.5" fill="#f0f0ff"/>
+  <circle cx="247" cy="221" r="3.2" fill="#1a1a2e"/>
+  <circle cx="267" cy="221" r="3.2" fill="#1a1a2e"/>
+  <circle cx="248" cy="220" r="1.4" fill="white"/>
+  <circle cx="268" cy="220" r="1.4" fill="white"/>
+
+  <!-- Legs left -->
+  <g stroke="#7c3aed" stroke-width="4.5" fill="none" stroke-linecap="round">
+    <path d="M236,232 Q198,210 162,184 Q138,168 112,152"/>
+    <path d="M231,250 Q192,238 158,228 Q130,220 98,212"/>
+    <path d="M229,272 Q192,272 160,280 Q132,287 100,295"/>
+    <path d="M233,295 Q204,312 174,332 Q150,348 124,368"/>
+  </g>
+
+  <!-- Legs right -->
+  <g stroke="#7c3aed" stroke-width="4.5" fill="none" stroke-linecap="round">
+    <path d="M276,232 Q314,210 350,184 Q374,168 400,152"/>
+    <path d="M281,250 Q320,238 354,228 Q382,220 414,212"/>
+    <path d="M283,272 Q320,272 352,280 Q380,287 412,295"/>
+    <path d="M279,295 Q308,312 338,332 Q362,348 388,368"/>
+  </g>
+
+  <!-- Silk thread -->
+  <line x1="256" y1="196" x2="256" y2="110" stroke="#a78bfa" stroke-width="2" opacity="0.9"/>
+
+  <!-- Subtle glint -->
+  <ellipse cx="105" cy="105" rx="36" ry="20" fill="white" opacity="0.04" transform="rotate(-40 105 105)"/>
+</svg>
